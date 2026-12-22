@@ -568,6 +568,32 @@ impl LegacyTaskMementoStore {
         Ok(records)
     }
 
+    /// Active download reservations that still own a temp directory.
+    ///
+    /// The reservation table is created lazily by the download pipeline. A
+    /// legacy database that has never reserved a Rust download is treated as
+    /// having no active reservations.
+    pub fn load_active_reservation_task_ids(&self) -> Result<Vec<String>, LegacyStorageError> {
+        let connection = open_readonly_database(&self.path, TASK_SCHEMA)?;
+        let exists: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'rust_download_operations')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Ok(Vec::new());
+        }
+        let mut statement = connection.prepare(
+            "SELECT task_id FROM rust_download_operations \
+             WHERE state IN ('intent', 'sending', 'uncertain', 'submitted') \
+             ORDER BY updated_at, task_id",
+        )?;
+        let ids = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
     pub fn save(&self, record: &LegacyMementoRecord) -> Result<(), LegacyStorageError> {
         if matches!(record.state.as_str(), "completed" | "cancelled") {
             return self.delete(&record.task_id);

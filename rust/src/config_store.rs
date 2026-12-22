@@ -34,6 +34,9 @@ pub struct UiSettings {
     pub auto_complete_time: String,
     pub smartstrm_enabled: bool,
     pub smartstrm_strm_root: String,
+    pub temp_cleanup_enabled: bool,
+    pub temp_cleanup_time: String,
+    pub temp_cleanup_min_age_hours: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -81,6 +84,9 @@ pub struct UiSettingsUpdate {
     pub auto_complete_enabled: Option<bool>,
     pub auto_complete_time: Option<String>,
     pub smartstrm_strm_root: Option<String>,
+    pub temp_cleanup_enabled: Option<bool>,
+    pub temp_cleanup_time: Option<String>,
+    pub temp_cleanup_min_age_hours: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -175,6 +181,7 @@ impl ConfigDocumentStore {
             .unwrap_or_default();
         let api_key_configured = !text("llm", "openai_api_key", "").trim().is_empty();
         let completion = crate::season_completion::settings_from_document(&document);
+        let temp_cleanup = crate::temp_cleanup::settings_from_document(&document);
 
         Ok(UiSettings {
             global_exclude_patterns,
@@ -200,6 +207,9 @@ impl ConfigDocumentStore {
             auto_complete_time: completion.check_time,
             smartstrm_enabled: completion.smartstrm_enabled,
             smartstrm_strm_root: completion.strm_root,
+            temp_cleanup_enabled: temp_cleanup.enabled,
+            temp_cleanup_time: temp_cleanup.check_time,
+            temp_cleanup_min_age_hours: temp_cleanup.min_age_hours,
         })
     }
 
@@ -353,6 +363,18 @@ impl ConfigDocumentStore {
             if let Some(value) = settings.smartstrm_strm_root {
                 get_or_insert_table(root, "smartstrm")?
                     .insert("strm_root", toml_edit::value(value));
+            }
+            if let Some(value) = settings.temp_cleanup_enabled {
+                get_or_insert_table(root, "temp_cleanup")?
+                    .insert("enabled", toml_edit::value(value));
+            }
+            if let Some(value) = settings.temp_cleanup_time {
+                get_or_insert_table(root, "temp_cleanup")?
+                    .insert("check_time", toml_edit::value(value));
+            }
+            if let Some(value) = settings.temp_cleanup_min_age_hours {
+                get_or_insert_table(root, "temp_cleanup")?
+                    .insert("min_age_hours", toml_edit::value(value));
             }
             let rss = get_or_insert_table(root, "rss")?;
             let filter = get_or_insert_table(rss, "filter")?;

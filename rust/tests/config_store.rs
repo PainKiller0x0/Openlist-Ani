@@ -273,3 +273,47 @@ fn season_completion_settings_update_preserves_comments() {
     assert!(!settings.auto_complete_enabled);
     assert_eq!(settings.auto_complete_time, "04:15");
 }
+
+#[test]
+fn missing_temp_cleanup_keys_load_with_defaults() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    write_config(&path);
+    let settings = ConfigDocumentStore::new(&path).ui_settings().unwrap();
+    assert!(settings.temp_cleanup_enabled);
+    assert_eq!(settings.temp_cleanup_time, "03:18");
+    assert_eq!(settings.temp_cleanup_min_age_hours, 24);
+}
+
+#[test]
+fn temp_cleanup_settings_update_preserves_comments() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    write_config(&path);
+    let store = ConfigDocumentStore::new(&path);
+    let revision = store.load().unwrap().revision;
+    store
+        .update_ui_settings(
+            &revision,
+            UiSettingsUpdate {
+                temp_cleanup_enabled: Some(false),
+                temp_cleanup_time: Some("04:20".to_string()),
+                temp_cleanup_min_age_hours: Some(48),
+                ..UiSettingsUpdate::default()
+            },
+        )
+        .unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("# keep this comment"));
+    assert!(saved.contains("# keep this too"));
+    assert!(saved.contains("# keep subscription comment"));
+    assert!(saved.contains("opaque_setting = \"preserve-me\""));
+    assert!(saved.contains("[temp_cleanup]"));
+    assert!(saved.contains("enabled = false"));
+    assert!(saved.contains("check_time = \"04:20\""));
+    assert!(saved.contains("min_age_hours = 48"));
+    let settings = store.ui_settings().unwrap();
+    assert!(!settings.temp_cleanup_enabled);
+    assert_eq!(settings.temp_cleanup_time, "04:20");
+    assert_eq!(settings.temp_cleanup_min_age_hours, 48);
+}

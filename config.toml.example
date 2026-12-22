@@ -15,6 +15,11 @@ strm_root = ""
 enabled = true  # Daily TMDB check that auto-stops finished seasons
 check_time = "03:08"  # Local HH:MM; default is an off-peak time
 
+[temp_cleanup]
+enabled = true  # Daily cleanup of leftover .oani-download-tmp entries
+check_time = "03:18"  # Local HH:MM; staggered after season completion
+min_age_hours = 24  # Inactive temp subdirectories younger than this are kept
+
 [rss]
 urls = []
 interval_time = 300 # RSS fetch interval in seconds (default: 5 minutes)
