@@ -195,7 +195,7 @@ init -> submitted -> download_done -> transfer_done -> file_detected
 ```
 
 checkpoint、remote task ID、临时目录、下载文件名、已解析文件名、实际最终路径和计划必须持久化。
-临时网盘路径保留 `.oani-download-tmp/<task_uuid>`；清理只允许精确本 task目录，不能清父目录/整季目录。
+临时网盘路径保留 `.oani-download-tmp/<task_uuid>`；下载流程清理只允许精确本 task目录，不能清父目录/整季目录。内置每日 `temp_cleanup` 任务可在目录已空且没有进行中下载时删除空的 `.oani-download-tmp` 父目录，并按 `min_age_hours` 删除非活动/孤立子目录。
 
 ### 正常完整流程
 

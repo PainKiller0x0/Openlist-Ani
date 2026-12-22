@@ -26,6 +26,10 @@ pub struct OpenListFile {
     #[serde(default)]
     pub is_dir: bool,
     pub size: Option<u64>,
+    #[serde(default)]
+    pub modified: Option<String>,
+    #[serde(default)]
+    pub created: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -237,6 +241,18 @@ impl OpenListClient {
     }
 
     pub async fn list_files(&self, path: &str) -> Result<Vec<OpenListFile>, OpenListError> {
+        match self.list_directory(path).await? {
+            Some(files) => Ok(files),
+            None => Err(OpenListError::Rejected),
+        }
+    }
+
+    /// List a directory, returning `Ok(None)` when OpenList reports that the
+    /// path does not exist. Other listing failures remain errors.
+    pub async fn list_directory(
+        &self,
+        path: &str,
+    ) -> Result<Option<Vec<OpenListFile>>, OpenListError> {
         let response = self
             .post_json(
                 "/api/fs/list",
@@ -250,11 +266,14 @@ impl OpenListClient {
             )
             .await?;
         if response.get("code").and_then(Value::as_i64) != Some(200) {
+            if is_missing_object(&response) {
+                return Ok(None);
+            }
             return Err(OpenListError::Rejected);
         }
         // OpenList encodes an empty directory as content:null on some drivers.
         if response.pointer("/data/content") == Some(&Value::Null) {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         let files = response
             .pointer("/data/content")
@@ -265,6 +284,7 @@ impl OpenListClient {
             .cloned()
             .map(serde_json::from_value)
             .collect::<Result<Vec<_>, _>>()
+            .map(Some)
             .map_err(|_| OpenListError::InvalidResponse)
     }
 
@@ -322,6 +342,18 @@ impl OpenListClient {
         }
         headers
     }
+}
+
+fn is_missing_object(response: &Value) -> bool {
+    if response.get("code").and_then(Value::as_i64) == Some(404) {
+        return true;
+    }
+    let message = response
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    message.contains("object not found") || message.contains("not found")
 }
 
 pub fn normalize_base_url(base_url: &str) -> Result<String, OpenListError> {

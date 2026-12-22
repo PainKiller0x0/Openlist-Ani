@@ -17,6 +17,7 @@ pub mod runtime;
 pub mod season_completion;
 pub mod storage;
 pub mod task_controls;
+pub mod temp_cleanup;
 pub mod torrent;
 
 pub use auth::AuthSettings;

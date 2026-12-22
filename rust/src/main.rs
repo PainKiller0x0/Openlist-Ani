@@ -25,6 +25,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if background {
         state.start_periodic_rss_scanner();
         state.start_periodic_season_completion_checker();
+        state.start_periodic_temp_cleanup_checker();
     }
     openlist_ani_rs::runtime::record("INFO", "OpenList-Ani Rust service started");
     let app = router(state).into_make_service_with_connect_info::<SocketAddr>();

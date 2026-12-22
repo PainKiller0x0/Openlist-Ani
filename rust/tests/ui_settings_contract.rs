@@ -63,7 +63,10 @@ async fn ui_settings_returns_legacy_safe_fields_without_secrets() {
             "auto_complete_enabled": true,
             "auto_complete_time": "03:08",
             "smartstrm_enabled": true,
-            "smartstrm_strm_root": ""
+            "smartstrm_strm_root": "",
+            "temp_cleanup_enabled": true,
+            "temp_cleanup_time": "03:18",
+            "temp_cleanup_min_age_hours": 24
         })
     );
 }

@@ -40,6 +40,7 @@ use crate::{
     rss_scan::{RssScanReport, scan_subscriptions, split_patterns as split_exclude_patterns},
     season_completion::{self, CheckOptions},
     storage::{LegacyDbPaths, LegacyResourceStore, LegacyTaskMementoStore, check_legacy_databases},
+    temp_cleanup::{self, CheckOptions as TempCleanupOptions},
     torrent::{ResolveTorrentResponse, TorrentError, resolve_torrent as fetch_resolve_torrent},
 };
 
@@ -58,6 +59,7 @@ pub struct AppState {
     rss_scan_running: Arc<AtomicBool>,
     rss_scan_status: Arc<Mutex<serde_json::Value>>,
     season_completion_lock: Arc<tokio::sync::Mutex<()>>,
+    temp_cleanup_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -79,6 +81,7 @@ impl AppState {
                 json!({"last_scan_started_at": null, "last_scan_finished_at": null, "next_scan_at": null}),
             )),
             season_completion_lock: Arc::new(tokio::sync::Mutex::new(())),
+            temp_cleanup_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -166,6 +169,41 @@ impl AppState {
         });
     }
 
+    pub fn start_periodic_temp_cleanup_checker(&self) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            let mut last_run_date = None;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                if std::env::var("OPENLIST_ANI_BACKGROUND_ENABLED").as_deref() == Ok("0") {
+                    continue;
+                }
+                let Some(config) = state.config.as_ref() else {
+                    continue;
+                };
+                let settings = match temp_cleanup::load_settings(config.path()) {
+                    Ok(settings) => settings,
+                    Err(_) => continue,
+                };
+                if !settings.enabled {
+                    continue;
+                }
+                let Some(check_time) = temp_cleanup::parse_check_time(&settings.check_time) else {
+                    continue;
+                };
+                let today = temp_cleanup::local_today();
+                let (hour, minute) = temp_cleanup::local_hour_minute();
+                if hour == check_time.hour
+                    && minute == check_time.minute
+                    && last_run_date != Some(today)
+                {
+                    last_run_date = Some(today);
+                    run_temp_cleanup_logged(&state, true, false).await;
+                }
+            }
+        });
+    }
+
     fn schedule_rss_scan(&self) {
         if std::env::var("OPENLIST_ANI_BACKGROUND_ENABLED").as_deref() == Ok("0") {
             return;
@@ -247,6 +285,7 @@ pub fn router(state: AppState) -> Router {
             "/api/ui/season-completion/check",
             post(ui_season_completion_check),
         )
+        .route("/api/ui/temp-cleanup/check", post(ui_temp_cleanup_check))
         .route("/api/downloads", get(list_downloads).post(create_download))
         .route("/api/downloads/{task_id}", get(get_download))
         .route("/api/ui/downloads/{task_id}/retry", post(retry_download))
@@ -549,6 +588,9 @@ struct UiSettingsUpdateRequest {
     auto_complete_enabled: Option<bool>,
     auto_complete_time: Option<String>,
     smartstrm_strm_root: Option<String>,
+    temp_cleanup_enabled: Option<bool>,
+    temp_cleanup_time: Option<String>,
+    temp_cleanup_min_age_hours: Option<i64>,
 }
 
 async fn ui_update_settings(
@@ -661,6 +703,14 @@ async fn ui_update_settings(
             .smartstrm_strm_root
             .as_deref()
             .map(|value| value.trim().to_string()),
+        temp_cleanup_enabled: request.temp_cleanup_enabled,
+        temp_cleanup_time: request
+            .temp_cleanup_time
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+        temp_cleanup_min_age_hours: request.temp_cleanup_min_age_hours,
     };
     match config.update_ui_settings(&context.revision, changes) {
         Ok(_) => (
@@ -698,6 +748,7 @@ fn validate_settings_request(request: &UiSettingsUpdateRequest) -> Option<String
         (request.mikan_base_url.as_deref(), 1000),
         (request.auto_complete_time.as_deref(), 8),
         (request.smartstrm_strm_root.as_deref(), 1000),
+        (request.temp_cleanup_time.as_deref(), 8),
     ];
     if request.global_exclude_patterns.chars().count() > 4000
         || max_lengths
@@ -722,6 +773,17 @@ fn validate_settings_request(request: &UiSettingsUpdateRequest) -> Option<String
         !value.trim().is_empty() && season_completion::parse_check_time(value).is_none()
     }) {
         return Some("完结检测时间必须是 HH:MM".to_string());
+    }
+    if request.temp_cleanup_time.as_deref().is_some_and(|value| {
+        !value.trim().is_empty() && temp_cleanup::parse_check_time(value).is_none()
+    }) {
+        return Some("临时目录清理时间必须是 HH:MM".to_string());
+    }
+    if request
+        .temp_cleanup_min_age_hours
+        .is_some_and(|value| !(0..=8_760).contains(&value))
+    {
+        return Some("临时目录最短保留时间必须在 0–8760 小时之间".to_string());
     }
     None
 }
@@ -1018,6 +1080,58 @@ async fn run_season_completion(
 async fn run_season_completion_logged(state: &AppState, require_enabled: bool, dry_run: bool) {
     if let Err(error) = run_season_completion(state, require_enabled, dry_run).await {
         crate::runtime::record("ERROR", &format!("Season completion check failed: {error}"));
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TempCleanupCheckRequest {
+    dry_run: bool,
+}
+
+async fn ui_temp_cleanup_check(
+    State(state): State<AppState>,
+    body: Option<Json<TempCleanupCheckRequest>>,
+) -> Response {
+    let request = body.map(|Json(value)| value).unwrap_or_default();
+    match run_temp_cleanup(&state, false, request.dry_run).await {
+        Ok(report) => Json(report).into_response(),
+        Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "临时目录清理未能完成"),
+    }
+}
+
+async fn run_temp_cleanup(
+    state: &AppState,
+    require_enabled: bool,
+    dry_run: bool,
+) -> Result<temp_cleanup::TempCleanupReport, String> {
+    let _guard = state.temp_cleanup_lock.lock().await;
+    let config = state
+        .config
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| "configuration is unavailable".to_string())?;
+    let active_worker_ids = state
+        .download_workers
+        .lock()
+        .map(|workers| workers.iter().cloned().collect())
+        .unwrap_or_default();
+    temp_cleanup::run_cleanup(
+        &config,
+        &state.databases,
+        TempCleanupOptions {
+            dry_run,
+            require_enabled,
+            now: None,
+            active_worker_ids,
+        },
+    )
+    .await
+}
+
+async fn run_temp_cleanup_logged(state: &AppState, require_enabled: bool, dry_run: bool) {
+    if let Err(error) = run_temp_cleanup(state, require_enabled, dry_run).await {
+        crate::runtime::record("ERROR", &format!("Temp download cleanup failed: {error}"));
     }
 }
 
