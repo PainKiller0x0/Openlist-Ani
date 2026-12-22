@@ -7,6 +7,7 @@ rust-version = "1.85"
 [dependencies]
 axum = { version = "0.8", features = ["json", "http1", "tokio"] }
 base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 hmac = "0.12"
 fs2 = "0.4"
 pbkdf2 = "0.12"

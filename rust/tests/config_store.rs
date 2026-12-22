@@ -1,5 +1,5 @@
 use openlist_ani_rs::config_store::{
-    ConfigDocumentStore, ConfigStoreError, UiRssSubscriptionInput,
+    ConfigDocumentStore, ConfigStoreError, UiRssSubscriptionInput, UiSettingsUpdate,
 };
 use serde_json::json;
 use std::{
@@ -230,4 +230,46 @@ fn subscription_controls_and_correction_preserve_state_rules() {
         store.remove_ui_subscription(corrected_url),
         Err(ConfigStoreError::SubscriptionNotFound)
     ));
+}
+
+#[test]
+fn missing_season_completion_keys_load_with_defaults() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    write_config(&path);
+    let settings = ConfigDocumentStore::new(&path).ui_settings().unwrap();
+    assert!(settings.auto_complete_enabled);
+    assert_eq!(settings.auto_complete_time, "03:08");
+    assert!(settings.smartstrm_strm_root.is_empty());
+}
+
+#[test]
+fn season_completion_settings_update_preserves_comments() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    write_config(&path);
+    let store = ConfigDocumentStore::new(&path);
+    let revision = store.load().unwrap().revision;
+    store
+        .update_ui_settings(
+            &revision,
+            UiSettingsUpdate {
+                auto_complete_enabled: Some(false),
+                auto_complete_time: Some("04:15".to_string()),
+                smartstrm_strm_root: Some("/opt/smartstrm/strm/迅雷-番".to_string()),
+                ..UiSettingsUpdate::default()
+            },
+        )
+        .unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("# keep this comment"));
+    assert!(saved.contains("# keep this too"));
+    assert!(saved.contains("# keep subscription comment"));
+    assert!(saved.contains("opaque_setting = \"preserve-me\""));
+    assert!(saved.contains("enabled = false"));
+    assert!(saved.contains("check_time = \"04:15\""));
+    assert!(saved.contains("strm_root = \"/opt/smartstrm/strm/迅雷-番\""));
+    let settings = store.ui_settings().unwrap();
+    assert!(!settings.auto_complete_enabled);
+    assert_eq!(settings.auto_complete_time, "04:15");
 }

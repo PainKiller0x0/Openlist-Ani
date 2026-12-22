@@ -14,6 +14,7 @@ pub mod release_parser;
 pub mod rss;
 pub mod rss_scan;
 pub mod runtime;
+pub mod season_completion;
 pub mod storage;
 pub mod task_controls;
 pub mod torrent;

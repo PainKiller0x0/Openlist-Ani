@@ -6,6 +6,14 @@ port = 26666  # Backend API listening port
 enabled = false  # Trigger the local op-ops relay after a successful OpenList move
 trigger_url = "http://127.0.0.1:18098/trigger"
 timeout_seconds = 2.0
+# Local directory that contains show folders of generated .strm files.
+# Production example: /opt/smartstrm/strm/迅雷-番
+# Layout: {strm_root}/{download_directory_name}/Season {directory_season}/*.strm
+strm_root = ""
+
+[season_completion]
+enabled = true  # Daily TMDB check that auto-stops finished seasons
+check_time = "03:08"  # Local HH:MM; default is an off-peak time
 
 [rss]
 urls = []

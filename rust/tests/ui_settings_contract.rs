@@ -59,7 +59,11 @@ async fn ui_settings_returns_legacy_safe_fields_without_secrets() {
             "rename_format": "{anime_name} - S{season:02d}E{episode:02d}",
             "poll_interval_seconds": 300,
             "max_download_retries": 3,
-            "mikan_base_url": "http://127.0.0.1:19002/"
+            "mikan_base_url": "http://127.0.0.1:19002/",
+            "auto_complete_enabled": true,
+            "auto_complete_time": "03:08",
+            "smartstrm_enabled": true,
+            "smartstrm_strm_root": ""
         })
     );
 }
