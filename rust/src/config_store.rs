@@ -30,6 +30,10 @@ pub struct UiSettings {
     pub poll_interval_seconds: i64,
     pub max_download_retries: i64,
     pub mikan_base_url: String,
+    pub auto_complete_enabled: bool,
+    pub auto_complete_time: String,
+    pub smartstrm_enabled: bool,
+    pub smartstrm_strm_root: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -74,6 +78,9 @@ pub struct UiSettingsUpdate {
     pub llm_model: Option<String>,
     pub tmdb_language: Option<String>,
     pub metadata_parser_provider: Option<String>,
+    pub auto_complete_enabled: Option<bool>,
+    pub auto_complete_time: Option<String>,
+    pub smartstrm_strm_root: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -167,6 +174,7 @@ impl ConfigDocumentStore {
             })
             .unwrap_or_default();
         let api_key_configured = !text("llm", "openai_api_key", "").trim().is_empty();
+        let completion = crate::season_completion::settings_from_document(&document);
 
         Ok(UiSettings {
             global_exclude_patterns,
@@ -188,6 +196,10 @@ impl ConfigDocumentStore {
             poll_interval_seconds: integer("rss", "interval_time", 300),
             max_download_retries: integer("rss", "max_download_retries", 3),
             mikan_base_url: text("mikan", "base_url", "https://mikanani.kas.pub/"),
+            auto_complete_enabled: completion.enabled,
+            auto_complete_time: completion.check_time,
+            smartstrm_enabled: completion.smartstrm_enabled,
+            smartstrm_strm_root: completion.strm_root,
         })
     }
 
@@ -329,6 +341,18 @@ impl ConfigDocumentStore {
             if let Some(value) = settings.metadata_parser_provider {
                 get_or_insert_table(root, "metadata_parser")?
                     .insert("provider", toml_edit::value(value));
+            }
+            if let Some(value) = settings.auto_complete_enabled {
+                get_or_insert_table(root, "season_completion")?
+                    .insert("enabled", toml_edit::value(value));
+            }
+            if let Some(value) = settings.auto_complete_time {
+                get_or_insert_table(root, "season_completion")?
+                    .insert("check_time", toml_edit::value(value));
+            }
+            if let Some(value) = settings.smartstrm_strm_root {
+                get_or_insert_table(root, "smartstrm")?
+                    .insert("strm_root", toml_edit::value(value));
             }
             let rss = get_or_insert_table(root, "rss")?;
             let filter = get_or_insert_table(rss, "filter")?;

@@ -38,6 +38,7 @@ use crate::{
     release_parser::parse_release_title,
     rss::{ParseRssResponse, RssError, parse_rss as fetch_parse_rss},
     rss_scan::{RssScanReport, scan_subscriptions, split_patterns as split_exclude_patterns},
+    season_completion::{self, CheckOptions},
     storage::{LegacyDbPaths, LegacyResourceStore, LegacyTaskMementoStore, check_legacy_databases},
     torrent::{ResolveTorrentResponse, TorrentError, resolve_torrent as fetch_resolve_torrent},
 };
@@ -56,6 +57,7 @@ pub struct AppState {
     rss_scan_lock: Arc<tokio::sync::Mutex<()>>,
     rss_scan_running: Arc<AtomicBool>,
     rss_scan_status: Arc<Mutex<serde_json::Value>>,
+    season_completion_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -76,6 +78,7 @@ impl AppState {
             rss_scan_status: Arc::new(Mutex::new(
                 json!({"last_scan_started_at": null, "last_scan_finished_at": null, "next_scan_at": null}),
             )),
+            season_completion_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -123,6 +126,42 @@ impl AppState {
                         json!(crate::download_service::timestamp_after(seconds));
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+            }
+        });
+    }
+
+    pub fn start_periodic_season_completion_checker(&self) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            let mut last_run_date = None;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                if std::env::var("OPENLIST_ANI_BACKGROUND_ENABLED").as_deref() == Ok("0") {
+                    continue;
+                }
+                let Some(config) = state.config.as_ref() else {
+                    continue;
+                };
+                let settings = match season_completion::load_settings(config.path()) {
+                    Ok(settings) => settings,
+                    Err(_) => continue,
+                };
+                if !settings.enabled {
+                    continue;
+                }
+                let Some(check_time) = season_completion::parse_check_time(&settings.check_time)
+                else {
+                    continue;
+                };
+                let today = season_completion::local_today();
+                let (hour, minute) = season_completion::local_hour_minute();
+                if hour == check_time.hour
+                    && minute == check_time.minute
+                    && last_run_date != Some(today)
+                {
+                    last_run_date = Some(today);
+                    run_season_completion_logged(&state, true, false).await;
+                }
             }
         });
     }
@@ -204,6 +243,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/ui/rss/correct", post(ui_correct_rss))
         .route("/api/ui/rss/filter", post(ui_update_rss_filter))
         .route("/api/ui/scan", post(ui_scan_now))
+        .route(
+            "/api/ui/season-completion/check",
+            post(ui_season_completion_check),
+        )
         .route("/api/downloads", get(list_downloads).post(create_download))
         .route("/api/downloads/{task_id}", get(get_download))
         .route("/api/ui/downloads/{task_id}/retry", post(retry_download))
@@ -503,6 +546,9 @@ struct UiSettingsUpdateRequest {
     poll_interval_seconds: Option<i64>,
     max_download_retries: Option<i64>,
     mikan_base_url: Option<String>,
+    auto_complete_enabled: Option<bool>,
+    auto_complete_time: Option<String>,
+    smartstrm_strm_root: Option<String>,
 }
 
 async fn ui_update_settings(
@@ -604,6 +650,17 @@ async fn ui_update_settings(
         llm_model: non_empty(request.llm_model),
         tmdb_language: non_empty(request.tmdb_language),
         metadata_parser_provider: non_empty(request.metadata_parser_provider),
+        auto_complete_enabled: request.auto_complete_enabled,
+        auto_complete_time: request
+            .auto_complete_time
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+        smartstrm_strm_root: request
+            .smartstrm_strm_root
+            .as_deref()
+            .map(|value| value.trim().to_string()),
     };
     match config.update_ui_settings(&context.revision, changes) {
         Ok(_) => (
@@ -639,6 +696,8 @@ fn validate_settings_request(request: &UiSettingsUpdateRequest) -> Option<String
         (request.download_path.as_deref(), 1000),
         (request.rename_format.as_deref(), 1000),
         (request.mikan_base_url.as_deref(), 1000),
+        (request.auto_complete_time.as_deref(), 8),
+        (request.smartstrm_strm_root.as_deref(), 1000),
     ];
     if request.global_exclude_patterns.chars().count() > 4000
         || max_lengths
@@ -658,6 +717,11 @@ fn validate_settings_request(request: &UiSettingsUpdateRequest) -> Option<String
         .is_some_and(|value| !(0..=100).contains(&value))
     {
         return Some("最大下载重试次数必须在 0–100 之间".to_string());
+    }
+    if request.auto_complete_time.as_deref().is_some_and(|value| {
+        !value.trim().is_empty() && season_completion::parse_check_time(value).is_none()
+    }) {
+        return Some("完结检测时间必须是 HH:MM".to_string());
     }
     None
 }
@@ -908,6 +972,52 @@ async fn ui_scan_now(State(state): State<AppState>) -> Response {
     match run_rss_scan(&state).await {
         Ok(report) => rss_scan_response(report),
         Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "RSS 扫描未能完成"),
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SeasonCompletionCheckRequest {
+    dry_run: bool,
+}
+
+async fn ui_season_completion_check(
+    State(state): State<AppState>,
+    body: Option<Json<SeasonCompletionCheckRequest>>,
+) -> Response {
+    let request = body.map(|Json(value)| value).unwrap_or_default();
+    match run_season_completion(&state, false, request.dry_run).await {
+        Ok(report) => Json(report).into_response(),
+        Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "完结检测未能完成"),
+    }
+}
+
+async fn run_season_completion(
+    state: &AppState,
+    require_enabled: bool,
+    dry_run: bool,
+) -> Result<season_completion::SeasonCompletionReport, String> {
+    let _guard = state.season_completion_lock.lock().await;
+    let config = state
+        .config
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| "configuration is unavailable".to_string())?;
+    season_completion::run_check(
+        &config,
+        &state.databases,
+        CheckOptions {
+            dry_run,
+            require_enabled,
+            today: None,
+        },
+    )
+    .await
+}
+
+async fn run_season_completion_logged(state: &AppState, require_enabled: bool, dry_run: bool) {
+    if let Err(error) = run_season_completion(state, require_enabled, dry_run).await {
+        crate::runtime::record("ERROR", &format!("Season completion check failed: {error}"));
     }
 }
 
