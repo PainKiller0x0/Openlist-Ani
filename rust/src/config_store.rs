@@ -144,6 +144,26 @@ impl ConfigDocumentStore {
         })
     }
 
+    pub fn llm_runtime_settings(&self) -> Result<crate::llm::LlmEndpoint, ConfigStoreError> {
+        let source = fs::read_to_string(&self.path)?;
+        let document = source.parse::<DocumentMut>().map_err(ConfigError::from)?;
+        let text = |key: &str, default: &str| {
+            document
+                .get("llm")
+                .and_then(toml_edit::Item::as_table)
+                .and_then(|table| table.get(key))
+                .and_then(toml_edit::Item::as_str)
+                .unwrap_or(default)
+                .to_string()
+        };
+        Ok(crate::llm::LlmEndpoint {
+            provider_type: text("provider_type", "openai"),
+            base_url: text("openai_base_url", "https://api.openai.com/v1"),
+            model: text("openai_model", "gpt-4o"),
+            api_key: text("openai_api_key", ""),
+        })
+    }
+
     pub fn ui_settings(&self) -> Result<UiSettings, ConfigStoreError> {
         let source = fs::read_to_string(&self.path)?;
         let document = source.parse::<DocumentMut>().map_err(ConfigError::from)?;

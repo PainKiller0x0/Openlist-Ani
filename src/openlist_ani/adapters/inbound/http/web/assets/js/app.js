@@ -6,7 +6,7 @@ import { renderPreview } from './pages/preview.js?v=20261010-jojo-output-preview
 import { renderDetails } from './pages/details.js?v=20261010-jojo-output-preview-1';
 import { renderDownloads } from './pages/downloads.js?v=20260829-mikan-failed-tasks-1';
 import { renderLogs } from './pages/logs.js?v=20261002-log-level-filter-1';
-import { renderSettings } from './pages/settings.js';
+import { renderSettings } from './pages/settings.js?v=20261226-llm-test-1';
 
 const flow = {};
 

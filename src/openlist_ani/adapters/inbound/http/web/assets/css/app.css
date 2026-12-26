@@ -79,6 +79,7 @@ button, input, select, textarea { font-family: inherit; }
 .empty { padding: 48px 20px; color: var(--muted); text-align: center; }
 .notice { padding: 13px 15px; border: 1px solid #765c1d; border-radius: 11px; color: #ffe8a0; background: #302711; }
 .notice.good { border-color: #1f6a53; color: #8ce8c3; background: #102e27; }
+.notice.danger { border-color: #8d3039; color: #ffb4bc; background: #3c1b22; }
 .stepper { display: flex; align-items: center; gap: 0; margin-bottom: 28px; padding: 24px 32px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .step { display: flex; flex: 1; align-items: center; gap: 12px; color: var(--faint); white-space: nowrap; }
 .step::after { content: ''; flex: 1; height: 1px; margin: 0 18px; background: var(--line); }

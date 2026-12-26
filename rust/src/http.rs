@@ -32,6 +32,7 @@ use crate::{
     download_service::{
         DownloadServiceError, recover_submitted_tasks, run_download_worker, submit_download,
     },
+    llm::{self, LlmOverrides},
     mikan::{self, MikanError},
     naming::{NamingInput, build_plan, validate_rename_format},
     openlist::OpenListClient,
@@ -286,6 +287,7 @@ pub fn router(state: AppState) -> Router {
             post(ui_season_completion_check),
         )
         .route("/api/ui/temp-cleanup/check", post(ui_temp_cleanup_check))
+        .route("/api/ui/llm/test", post(ui_llm_test))
         .route("/api/downloads", get(list_downloads).post(create_download))
         .route("/api/downloads/{task_id}", get(get_download))
         .route("/api/ui/downloads/{task_id}/retry", post(retry_download))
@@ -1097,6 +1099,66 @@ async fn ui_temp_cleanup_check(
     match run_temp_cleanup(&state, false, request.dry_run).await {
         Ok(report) => Json(report).into_response(),
         Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "临时目录清理未能完成"),
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct UiLlmTestRequest {
+    provider_type: Option<String>,
+    llm_provider_type: Option<String>,
+    base_url: Option<String>,
+    llm_base_url: Option<String>,
+    model: Option<String>,
+    llm_model: Option<String>,
+    api_key: Option<String>,
+    llm_api_key: Option<String>,
+}
+
+async fn ui_llm_test(
+    State(state): State<AppState>,
+    body: Option<Json<UiLlmTestRequest>>,
+) -> Response {
+    let Some(config) = state.config.as_ref().cloned() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "configuration is unavailable",
+        );
+    };
+    let request = body.map(|Json(value)| value).unwrap_or_default();
+    let saved = match tokio::task::spawn_blocking(move || config.llm_runtime_settings()).await {
+        Ok(Ok(settings)) => settings,
+        _ => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not read LLM settings",
+            );
+        }
+    };
+    let overrides = LlmOverrides {
+        provider_type: request.provider_type.or(request.llm_provider_type),
+        base_url: request.base_url.or(request.llm_base_url),
+        model: request.model.or(request.llm_model),
+        api_key: request.api_key.or(request.llm_api_key),
+    };
+    match llm::resolve_endpoint(&saved, &overrides) {
+        Ok(endpoint) => Json(llm::test_connection(&endpoint).await).into_response(),
+        Err(message) => Json(llm::missing_result(
+            &message,
+            overrides
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(saved.model.trim()),
+            overrides
+                .provider_type
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(saved.provider_type.trim()),
+        ))
+        .into_response(),
     }
 }
 
