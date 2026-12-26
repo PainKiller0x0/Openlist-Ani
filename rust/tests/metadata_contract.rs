@@ -11,14 +11,9 @@ use axum::{
     response::{IntoResponse, Redirect},
     routing::{get, post},
 };
-use openlist_ani_rs::release_parser;
+use openlist_ani_rs::metadata::{MetadataError, resolve_rss_metadata};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-
-// The integration owner registers the module in lib.rs; this test does not edit it.
-#[path = "../src/metadata.rs"]
-mod metadata;
-use metadata::{MetadataError, resolve_rss_metadata};
 
 #[derive(Clone)]
 struct Stub {

@@ -38,6 +38,7 @@ rss_status必须包含真实扫描开始/完成/下一次时间以及running/ena
 
 GET `/api/ui/settings`的llm包含`provider_type/base_url/model/api_key_configured/tmdb_language/metadata_parser_provider`，不返回API key。
 POST `/api/ui/settings`保留原设置表单与optional语义：字段未提供不清空秘密/地址；空key如何处理以参考代码/合同样本验证。
+POST `/api/ui/llm/test`用当前表单值测试LLM连通性，不写入`config.toml`。请求可带`provider_type/base_url/model/api_key`（也接受设置保存用的`llm_*`字段名）；`api_key`省略或空白时回退到已保存密钥。成功与失败都返回`{ok,latency_ms,model,provider_type,message}`，失败另含`error`；响应和日志不得包含明文API key。
 修改路径、OpenList URL、rename_format前先验证；失败保持旧配置、客户端与任务计划。
 GET `/api/ui/logs?limit=N` -> `{lines,limit}`，limit限制1..1000，日志脱敏；原前端负责倒序和级别筛选，Rust输出必须保留可解析level与时间。
 
